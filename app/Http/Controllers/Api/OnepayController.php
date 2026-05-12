@@ -14,9 +14,10 @@ use Illuminate\Support\Facades\DB;
 class OnepayController extends Controller
 {
     /**
-     * OxPay payment create endpoint.
+     * Oxapay payment create endpoint.
      * This repo currently uses manual submission (user enters transaction id / screenshot).
      * We still implement an initiation endpoint for compatibility with “payment api” requirement.
+     
      */
     public function oxpayCreate(Request $request)
     {
@@ -30,7 +31,7 @@ class OnepayController extends Controller
 
         $paymentMethod = \App\Models\PaymentMethod::find($channelId);
         if (!$paymentMethod || $paymentMethod->channel !== 'oxapay') {
-            return response()->json(['status' => false, 'message' => 'OxaPay payment method not configured'], 404);
+            return response()->json(['status' => false, 'message' => 'Oxapay payment method not configured'], 404);
         }
 
         $orderId = $request->input('order_id') ?: (string) (random_int(100000, 999999) . '_' . time());
@@ -67,7 +68,7 @@ class OnepayController extends Controller
     }
 
     /**
-     * OxPay webhook handler.
+     * Oxapay webhook handler.
      * Since this project flow is manual submission, webhook support is implemented safely:
      * - verifies signature if provided
      * - updates Deposit status to approved/rejected
@@ -91,11 +92,23 @@ class OnepayController extends Controller
             }
         }
 
-        // Common fields mapping (you can adjust after OxPay docs)
-        $orderId = $payload['order_id'] ?? $payload['oid'] ?? null;
-        $txId = $payload['transaction_id'] ?? $payload['tid'] ?? null;
+        // Common fields mapping (adjust after OxPay docs)
+        // We intentionally used OxPay `trackId` as our Deposit->order_id.
+        // OxPay webhook sample payload uses: trackId + orderId (case-sensitive)
+        $orderId = $payload['order_id']
+            ?? $payload['oid']
+            ?? $payload['orderId']
+            ?? $payload['trackId']
+            ?? $payload['track_id']
+            ?? null;
+
+        $txId = $payload['transaction_id']
+            ?? $payload['tid']
+            ?? $payload['txId']
+            ?? $payload['transactionId']
+            ?? null;
         $amount = isset($payload['amount']) ? (float)$payload['amount'] : null;
-        $eventStatus = $payload['status'] ?? $payload['payment_status'] ?? null;
+        $eventStatus = $payload['status'] ?? $payload['payment_status'] ?? $payload['event'] ?? null;
 
         if (!$orderId) {
             return response()->json(['status' => false, 'message' => 'Missing order id'], 400);
@@ -106,10 +119,18 @@ class OnepayController extends Controller
             return response()->json(['status' => false, 'message' => 'Deposit not found'], 404);
         }
 
+        // Store payload for debugging/reconciliation
+        if ($deposit->provider_payload === null) {
+            $deposit->provider_payload = json_encode($payload);
+        }
+        $deposit->provider_status = 'webhook_received';
+        $deposit->save();
+
         // Idempotency: if already approved, do nothing
         if ($deposit->status === 'approved') {
             return response()->json(['status' => true, 'message' => 'Already processed']);
         }
+
 
         $successValues = ['paid', 'success', 'approved', 'completed'];
         $failedValues = ['failed', 'cancelled', 'canceled', 'rejected'];
@@ -117,34 +138,46 @@ class OnepayController extends Controller
         $normalized = strtolower((string) $eventStatus);
 
         if (in_array($normalized, $successValues, true) || $normalized === '1') {
-            $deposit->transaction_id = $txId ?: $deposit->transaction_id;
-            if (!is_null($amount) && $amount > 0) {
-                $deposit->amount = $amount;
-                $deposit->final_amount = $amount;
-            }
-            $deposit->status = 'approved';
-            $deposit->save();
+            // Transactional approval to prevent double-credit on repeated webhooks
+            DB::transaction(function () use ($deposit, $txId, $amount) {
+                $depositLocked = \App\Models\Deposit::where('id', $deposit->id)->lockForUpdate()->first();
+                if (!$depositLocked) {
+                    return;
+                }
+                if ($depositLocked->status === 'approved') {
+                    return;
+                }
 
-            // credit user balance
-            $user = \App\Models\User::find($deposit->user_id);
-            if ($user) {
-                $user->balance = (float)$user->balance + (float)$deposit->final_amount;
-                $user->save();
+                $depositLocked->transaction_id = $txId ?: $depositLocked->transaction_id;
+                if (!is_null($amount) && $amount > 0) {
+                    $depositLocked->amount = $amount;
+                    $depositLocked->final_amount = $amount;
+                }
+                $depositLocked->status = 'approved';
+                $depositLocked->provider_status = 'approved';
+                $depositLocked->save();
 
-                $ledger = new \App\Models\UserLedger();
-                $ledger->user_id = $user->id;
-                $ledger->reason = 'deposit';
-                $ledger->perticulation = 'OxPay deposit approved';
-                $ledger->amount = $deposit->final_amount;
-                $ledger->debit = $deposit->final_amount;
-                $ledger->status = 'approved';
-                $ledger->step = 'first';
-                $ledger->date = now();
-                $ledger->save();
-            }
+                $user = \App\Models\User::find($depositLocked->user_id);
+                if ($user) {
+                    $user->balance = (float)$user->balance + (float)$depositLocked->final_amount;
+                    $user->save();
+
+                    $ledger = new \App\Models\UserLedger();
+                    $ledger->user_id = $user->id;
+                    $ledger->reason = 'deposit';
+                    $ledger->perticulation = 'Oxapay deposit approved';
+                    $ledger->amount = $depositLocked->final_amount;
+                    $ledger->debit = $depositLocked->final_amount;
+                    $ledger->status = 'approved';
+                    $ledger->step = 'first';
+                    $ledger->date = now();
+                    $ledger->save();
+                }
+            });
 
             return response()->json(['status' => true, 'message' => 'Deposit approved']);
         }
+
 
         if (in_array($normalized, $failedValues, true) || $normalized === '0') {
             $deposit->status = 'rejected';
@@ -161,7 +194,7 @@ class OnepayController extends Controller
     {
         return response()->json([
             'code' => 400,
-            'message' => 'OxPay integration is deposit-only in this implementation.'
+            'message' => 'Oxapay integration is deposit-only in this implementation.'
         ]);
     }
 }

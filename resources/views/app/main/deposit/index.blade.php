@@ -206,6 +206,11 @@
     </div>
 
     <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            var l = document.getElementById('loader');
+            if (l) l.style.display = 'none';
+        });
+
         // If the user comes back from a failed payment initiation,
         // hide the loader so the toast/toastr can be seen.
         window.addEventListener('pageshow', function () {
@@ -224,7 +229,7 @@
             var amount = document.getElementById('amount-input').value;
             var channel = document.getElementById('oxapay_channel_id') ? document.getElementById('oxapay_channel_id').value : null;
 
-            if (amount >= 600) {
+            if (amount >= 10) {
                 if (!channel) {
                     alert('OxaPay not configured');
                     return;
@@ -234,7 +239,7 @@
                 window.location.href = '{{url('siglepay/request')}}' + "/" + amount + "/" + channel;
 
             } else {
-                alert('Minimum deposit required: 600 ETB');
+                alert('Minimum deposit required: 10 $');
             }
         }
 

@@ -47,7 +47,22 @@ class PaymentMethodController extends Controller
         }else{
             $model = new PaymentMethod();
         }
-$model->type = $request->type;
+
+        // Admin UI doesn't send `name`/`photo` (and DB migration now allows them to be null).
+        // Still set a reasonable fallback for `name` to keep old UIs working.
+        if (empty($request->name)) {
+            $request->merge([
+                'name' => $request->type ?: ($request->channel ?: $request->receiver)
+            ]);
+        }
+
+        $model->name = $request->name;
+
+        // Photo is optional; ensure we never insert an undefined value.
+        $model->photo = $request->photo ?? null;
+
+
+        $model->type = $request->type;
         $model->channel = $request->channel;
         $model->address = $request->address;
         $model->minimum = $request->minimum;

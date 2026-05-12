@@ -47,8 +47,8 @@ class PurchaseController extends Controller
                 $purchase->user_id = Auth::id();
                 $purchase->package_id = $package->id;
                 $purchase->amount = $package->price;
-                $purchase->daily_income = $package->commission_with_avg_amount / $package->validity;
-                $purchase->date = now()->addHours(24);
+$purchase->daily_income = $package->commission_with_avg_amount / $package->validity;
+                $purchase->date = now('UTC')->addHours(24)->utc();
                 $purchase->validity = now()->addDays($package->validity);
                 $purchase->status = 'active';
                 $purchase->save();

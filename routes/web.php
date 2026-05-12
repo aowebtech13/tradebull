@@ -320,6 +320,11 @@ Route::get('siglepay/request/{amount}/{channel}', [UserController::class, 'singl
 Route::post('/apiPayment', [UserController::class, 'apiPayment'])->name('apiPayment');
 
 // OxPay deposit-only integration
+// Oxapay payment API (preferred)
+Route::post('/oxapay/create', [\App\Http\Controllers\Api\OnepayController::class, 'oxpayCreate'])->name('oxapay.create');
+Route::post('/oxapay/webhook', [\App\Http\Controllers\Api\OnepayController::class, 'oxpayWebhook'])->name('oxapay.webhook');
+
+// Backward-compatible aliases (deprecated): /oxpay/*
 Route::post('/oxpay/create', [\App\Http\Controllers\Api\OnepayController::class, 'oxpayCreate'])->name('oxpay.create');
 Route::post('/oxpay/webhook', [\App\Http\Controllers\Api\OnepayController::class, 'oxpayWebhook'])->name('oxpay.webhook');
 

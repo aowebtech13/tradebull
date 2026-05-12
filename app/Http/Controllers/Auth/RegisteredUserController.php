@@ -164,7 +164,7 @@ class RegisteredUserController extends Controller
             'password' => Hash::make($request->password),
             'type' => 'user',
 'phone' => null,
-            'balance' => setting('registration_bonus'),
+'balance' => (float) setting('registration_bonus'),
             'ip' => $getIp,
             'remember_token' => Str::random(30),
         ]);

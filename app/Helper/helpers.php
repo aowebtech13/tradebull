@@ -200,13 +200,15 @@ if(! function_exists('setting')){
     {
         $setting = \App\Models\Setting::select('id', "$column")->first();
         if ($setting){
-            $column = $setting->{$column};
-        }else{
-            $column = "Data Is Empty";
+            return $setting->{$column};
         }
-        return $column;
+
+        // Return a safe numeric default to prevent DB errors like:
+        // "Incorrect decimal value: 'Data Is Empty' for column ... balance"
+        return 0;
     }
 }
+
 
 
 if(! function_exists('my_inactive_vips')){

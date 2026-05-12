@@ -37,8 +37,10 @@ class AdminController extends Controller
 
         $purchases = Purchase::where('status', 'active')->get();
 
-        foreach ($purchases as $purchase) {
-            if (!now()->greaterThanOrEqualTo($purchase->date)) {
+foreach ($purchases as $purchase) {
+            if (!now('UTC')->greaterThanOrEqualTo(
+                \Carbon\Carbon::parse($purchase->date)->utc()
+            )) {
                 continue;
             }
 
@@ -62,18 +64,41 @@ class AdminController extends Controller
 
             if ($alreadyPaid) {
                 // Still move the schedule forward to avoid infinite loops
-                $purchase->date = now()->addHours(24);
+                $purchase->date = now('UTC')->addHours(24)->utc();
                 $purchase->save();
                 continue;
             }
 
-            $dailyIncome = $package->commission_with_avg_amount / $package->validity;
+            // LINEAR DECAY (daily payout drops over the purchase duration)
+            // Remaining days are estimated from purchase->validity (days) and purchase->date (next payout timestamp).
+            // If purchase->date was not initialized correctly for some records, we clamp to [0..totalDays].
+            $totalDays = (int) ($package->validity ?? 0);
+            $dailyBase = $totalDays > 0
+                ? ((float) $package->commission_with_avg_amount / (float) $totalDays)
+                : 0.0;
+
+            // We assume:
+            // - On creation, PurchaseController sets $purchase->date = now()->addHours(24)
+            // - Daily payout advances $purchase->date by +24 hours
+            // So the number of days already paid ~ difference between (now -> purchase->date) and 24h increments.
+            $nextDueAt = $purchase->date ? Carbon::parse($purchase->date)->utc() : now('UTC');
+            $elapsedDays = 0;
+            if ($totalDays > 0) {
+                // If due date is in the past, treat that as elapsed time.
+                $elapsedSeconds = max(0, now('UTC')->diffInSeconds($nextDueAt, false));
+                $elapsedDays = (int) floor($elapsedSeconds / 86400);
+                $elapsedDays = min($elapsedDays, $totalDays);
+            }
+
+            $remainingDays = max(0, $totalDays - $elapsedDays);
+            $multiplier = $totalDays > 0 ? ((float) $remainingDays / (float) $totalDays) : 0.0;
+            $dailyIncome = $dailyBase * $multiplier;
 
             // Update balance + move next payout date atomically
             $user->balance = $user->balance + $dailyIncome;
             $user->save();
 
-            $purchase->date = now()->addHours(24);
+            $purchase->date = now('UTC')->addHours(24)->utc();
             $purchase->save();
 
             $ledger = new UserLedger();

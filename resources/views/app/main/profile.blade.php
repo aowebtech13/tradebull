@@ -18,7 +18,7 @@
     :root {
         --bg-main: #06080a;
         --card-bg: #11141b;
-        --accent-gold: #f3ba2f; 
+        --accent-gold: #06bc76; 
         --accent-success: #0ecb81;
         --accent-danger: #f6465d;
         --text-secondary: #848e9c;

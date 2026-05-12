@@ -15,8 +15,28 @@ class SettingController extends Controller
     public function index()
     {
         $data = Setting::find(1);
+
+        // Prevent: Attempt to read property "w_time_status" on null
+        if (!$data) {
+            $data = Setting::create([
+                'withdraw_charge' => 0,
+                'whatsapp' => '',
+                'site_name' => '',
+                'minimum_withdraw' => 0,
+                'maximum_withdraw' => 0,
+                'w_time_status' => 'inactive',
+                'checkin' => 0,
+                'registration_bonus' => 0,
+                'total_member_register_reword' => 0,
+                'total_member_register_reword_amount' => 0,
+                'service' => '',
+                'photo' => null,
+            ]);
+        }
+
         $adminPath      = env('ADMIN_PATH', 'admin-ys');
         $adminLoginPath = env('ADMIN_LOGIN_PATH', 'admin-co355');
+
         return view('admin.pages.setting.index', compact('data', 'adminPath', 'adminLoginPath'));
     }
 
@@ -46,7 +66,23 @@ class SettingController extends Controller
         $this->updateEnv('ADMIN_PATH', $adminPath);
         $this->updateEnv('ADMIN_LOGIN_PATH', $adminLoginPath);
 
-        $model = Setting::findOrFail(1);
+        $model = Setting::find(1);
+        if (!$model) {
+            $model = Setting::create([
+                'withdraw_charge' => $request->withdraw_charge ?? 0,
+                'whatsapp' => $request->whatsapp ?? '',
+                'site_name' => $request->site_name ?? '',
+                'minimum_withdraw' => $request->minimum_withdraw ?? 0,
+                'maximum_withdraw' => $request->maximum_withdraw ?? 0,
+                'w_time_status' => $request->w_time_status ?? 'inactive',
+                'checkin' => $request->checkin ?? 0,
+                'registration_bonus' => $request->registration_bonus ?? 0,
+                'total_member_register_reword' => $request->total_member_register_reword ?? 0,
+                'total_member_register_reword_amount' => $request->total_member_register_reword_amount ?? 0,
+                'service' => $request->service ?? '',
+                'photo' => null,
+            ]);
+        }
         $model->withdraw_charge                     = $request->withdraw_charge;
         $model->whatsapp                            = $request->whatsapp;
         $model->site_name                           = $request->site_name;
