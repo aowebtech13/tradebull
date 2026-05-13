@@ -7,7 +7,7 @@
         $site_name = setting('site_name'); 
         $site_title = ($site_name && $site_name !== 'Data Is Empty') ? $site_name : env('APP_NAME'); 
     @endphp
-    <title>{{ $site_title }} | Asset Funding</title>
+    <title>{{ $site_title }} | DEPOSIT</title>
     
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -133,7 +133,7 @@
 
     <div class="nav-header">
         <i class="fa-solid fa-chevron-left" onclick="window.history.back()"></i>
-        <span>RECHARGE ASSETS</span>
+        <span>DEPOSIT</span>
         <div class="record-btn" onclick="window.location.href='{{route('recharge.history')}}'">History</div>
     </div>
 
@@ -163,7 +163,7 @@
         <span class="label">Custom Amount</span>
         <div class="input-wrapper">
             <span>{{currency()}}</span>
-            <input type="number" name="amount" id="amount-input" placeholder="Min. 10">
+            <input type="number" name="amount" id="amount-input" placeholder="Min. 10" min="10">
         </div>
 
         <span class="label">Payment Gateway</span>

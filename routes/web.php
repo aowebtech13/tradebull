@@ -313,7 +313,7 @@ Route::middleware('throttle:limit-check')->group(function () {
     Route::get('xl-pay-collection/{amount}', [XlPayController::class, 'collectionCreate']);
     Route::get('xl-pay-collection-trac  e', [XlPayController::class, 'collectionTrace']);
 });
-Route::get('siglepay/request/{amount}/{channel}', [UserController::class, 'single_deposit__pay']);
+Route::middleware('auth')->get('siglepay/request/{amount}/{channel}', [UserController::class, 'single_deposit__pay']);
 
 // OxaPay merchant key (from task): OQ5S6Q-JC0LZS-ABZHQM-H0LDW0
 // Note: actual merchant key should be stored in .env and used by OxPay initiation.

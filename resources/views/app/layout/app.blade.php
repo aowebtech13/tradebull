@@ -139,7 +139,8 @@
         <div class="circle3"></div>
     </div>
 </div>
-<script src="{{asset('public/app')}}/js/jquery-3.2.1.min.js"></script>
+{{-- jQuery for AJAX/history pages (fix: `$ is not defined`) --}}
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/popper.js@1.16.1/dist/umd/popper.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.min.js"></script>
 <script src="{{asset('public/app')}}/js/swiper.min.js"></script>
@@ -154,12 +155,14 @@
 </style>
 @stack('scripts')
 <script type="text/javascript">
-    $("#accordion").on("hide.bs.collapse show.bs.collapse", e => {
-        $(e.target)
-            .prev()
-            .find("i:last-child")
-            .toggleClass("fa-minus fa-plus");
-    });
+if (window.jQuery) {
+        $("#accordion").on("hide.bs.collapse show.bs.collapse", e => {
+            $(e.target)
+                .prev()
+                .find("i:last-child")
+                .toggleClass("fa-minus fa-plus");
+        });
+    }
 
 
     var url = "{{ route('changeLang') }}";

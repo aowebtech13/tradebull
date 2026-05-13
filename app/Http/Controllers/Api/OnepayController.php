@@ -25,8 +25,8 @@ class OnepayController extends Controller
         $channelId = (int) $request->input('channel_id');
         $userId = (int) $request->input('user_id');
 
-        if ($amount <= 0 || $channelId <= 0 || $userId <= 0) {
-            return response()->json(['status' => false, 'message' => 'Invalid request'], 422);
+        if ($amount < 10 || $channelId <= 0 || $userId <= 0) {
+            return response()->json(['status' => false, 'message' => 'Invalid request: minimum deposit is $10'], 422);
         }
 
         $paymentMethod = \App\Models\PaymentMethod::find($channelId);
@@ -36,35 +36,74 @@ class OnepayController extends Controller
 
         $orderId = $request->input('order_id') ?: (string) (random_int(100000, 999999) . '_' . time());
 
-        // Idempotency
-        $existing = \App\Models\Deposit::where('order_id', $orderId)->where('user_id', $userId)->first();
-        if ($existing) {
-            return response()->json(['status' => true, 'data' => [
-                'order_id' => $existing->order_id,
-                'status' => $existing->status,
-                'deposit_id' => $existing->id,
-            ]]);
+        $url = 'https://api.oxapay.com/merchants/request';
+        $data = array(
+            'merchant' => env('OXPAY_MERCHANT_KEY', 'OQ5S6Q-JC0LZS-ABZHQM-H0LDW0'),
+            'amount' => $amount,
+            'currency' => 'TRX',
+            'lifeTime' => 30,
+            'feePaidByPayer' => 0,
+            'underPaidCover' => 2.5,
+            'callbackUrl' => route('oxapay.webhook'),
+            'returnUrl' => url('/home'),
+            'description' => 'Order #' . $orderId,
+            'orderId' => $orderId,
+            'email' => 'customer@example.com'
+        );
+        $options = array(
+            'http' => array(
+                'header' => 'Content-Type: application/json',
+                'method'  => 'POST',
+                'content' => json_encode($data),
+            ),
+        );
+        $context  = stream_context_create($options);
+        $response = file_get_contents($url, false, $context);
+        $result = json_decode($response);
+
+        if ($result && isset($result->result) && $result->result == 100) {
+            // Idempotency / Update
+            $deposit = \App\Models\Deposit::where('order_id', $orderId)->first();
+            if (!$deposit) {
+                $deposit = new \App\Models\Deposit();
+                $deposit->user_id = $userId;
+                $deposit->method_name = 'oxapay';
+            }
+
+            $deposit->address = $result->address ?? $paymentMethod->address;
+            $deposit->order_id = $orderId;
+            $deposit->transaction_id = $result->trackId ?? null;
+            $deposit->amount = $amount;
+            $deposit->final_amount = $amount;
+            $deposit->date = now();
+            $deposit->status = 'pending';
+            $deposit->save();
+
+            // Log to oxapay_payments table
+            DB::table('oxapay_payments')->insert([
+                'user_id' => $userId,
+                'order_id' => $orderId,
+                'transaction_id' => $result->trackId ?? null,
+                'status' => 'pending',
+                'amount' => $amount,
+                'final_amount' => $amount,
+                'raw_payload' => json_encode($result),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Payment initiated successfully',
+                'data' => $result
+            ]);
         }
 
-        $deposit = new \App\Models\Deposit();
-        $deposit->user_id = $userId;
-        $deposit->method_name = 'oxapay';
-        $deposit->address = $paymentMethod->address;
-        $deposit->order_id = $orderId;
-        $deposit->transaction_id = $request->input('transaction_id');
-        $deposit->amount = $amount;
-        $deposit->final_amount = $amount;
-        $deposit->date = now();
-        $deposit->status = 'pending';
-        $deposit->save();
-
-        return response()->json(['status' => true, 'data' => [
-            'order_id' => $deposit->order_id,
-            'deposit_id' => $deposit->id,
-            'receiver' => $paymentMethod->receiver,
-            'address' => $paymentMethod->address,
-            'amount' => $deposit->final_amount,
-        ]]);
+        return response()->json([
+            'status' => false,
+            'message' => $result->message ?? 'Failed to initiate Oxapay payment',
+            'data' => $result
+        ], 400);
     }
 
     /**

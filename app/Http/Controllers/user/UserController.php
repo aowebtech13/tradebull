@@ -36,159 +36,109 @@ class UserController extends Controller
     {
         return view('app.main.index');
     }
-     public function single_deposit__pay($amount, $channel)
+    public function single_deposit__pay($amount, $channel)
     {
-        // Enforce OxPay for all users; ignore the passed $channel.
-        // Resolve OxPay payment method configuration safely.
-        // Some deployments use `channel`, others may store `type`/`name`/`slug`.
-        $oxapay = PaymentMethod::where('channel', 'oxapay')->first();
-        if (!$oxapay) {
-            $oxapay = PaymentMethod::where('type', 'oxapay')->first();
-        }
-        if (!$oxapay) {
-            $oxapay = PaymentMethod::where('name', 'oxapay')->first();
-        }
-        if (!$oxapay) {
-            $oxapay = PaymentMethod::where('slug', 'oxapay')->first();
-        }
+        $oxapay = PaymentMethod::where('channel', 'oxapay')->first()
+            ?? PaymentMethod::where('type', 'oxapay')->first()
+            ?? PaymentMethod::where('name', 'oxapay')->first()
+            ?? PaymentMethod::where('slug', 'oxapay')->first();
 
         if (!$oxapay) {
-            \Log::error('OxaPay payment method not configured: no PaymentMethod row for oxapay', [
-                'user_id' => user()->id,
-            ]);
-            return redirect()->route('user.deposit')->with('error', 'OxaPay not configured (missing payment method record)');
+            \Log::error('OxaPay payment method not configured', ['user_id' => auth()->id()]);
+            return redirect()->route('user.deposit')->with('error', 'OxaPay not configured');
         }
-
 
         $amount = (float) $amount;
-        if ($amount <= 0) {
-            return redirect()->route('user.deposit')->with('error', 'Invalid amount');
+        if ($amount < 10) {
+            return redirect()->route('user.deposit')->with('error', 'Minimum deposit required: 10 $');
         }
 
-        // Prevent repeated initiation: if user already has a pending oxapay deposit for this amount, show it instead.
-        $existing = Deposit::where('user_id', user()->id)
-            ->where('method_name', 'oxapay')
-            ->where('amount', $amount)
-            ->whereIn('status', ['pending'])
-            ->orderByDesc('id')
-            ->first();
+        $trackId = (string) (random_int(100000, 999999) . '_' . time());
 
-        if ($existing) {
-        $payload = json_decode($existing->provider_payload ?? 'null', true);
-            $payLink = $payload['payLink'] ?? ($payload['payLink'] ?? null);
-            return view('app.main.deposit.wallet', ['amount' => $existing->amount, 'oxapay' => $oxapay, 'payLink' => $payLink]);
-
-        }
-
-
-
-        // --- OxPay initiation -> redirect to payLink ---
-        $merchantApiKey = env('OXPAY_MERCHANT_API_KEY');
-        if (empty($merchantApiKey)) {
-            return redirect()->route('user.deposit')->with('error', 'OxaPay API key not configured (OXPAY_MERCHANT_API_KEY)');
-        }
-
-        // IMPORTANT: webhook must be able to find this deposit by `order_id`.
-        // We'll set our deposit order_id = OxPay trackId so webhook can lookup safely.
-        $trackId = (string) random_int(10000000, 99999999);
-
-        // Create deposit BEFORE redirecting to OxPay.
-        $deposit = new Deposit();
-        $deposit->user_id = user()->id;
-        $deposit->method_name = 'oxapay';
-        $deposit->address = $oxapay->address;
-        $deposit->order_id = $trackId;
-        // Some deposits table schemas require method_number not-null.
-        // Use a safe placeholder value.
-        // transaction_id might be NOT NULL in some DB schemas.
-        // Use a safe placeholder until OxPay sends the real value via webhook.
-        $deposit->transaction_id = (string) random_int(10000000, 99999999);
-
-        if (\Illuminate\Support\Facades\Schema::hasColumn('deposits', 'method_number')) {
-            $deposit->method_number = '01000000000';
-        }
-
-        if (\Illuminate\Support\Facades\Schema::hasColumn('deposits', 'number')) {
-            $deposit->number = '01000000000';
-        }
-
-
-        // Some deployments of this project may not have `final_amount` on `deposits`.
-        // Fallback to `amount` only.
-        $deposit->amount = $amount;
-        $deposit->date = now();
-        $deposit->status = 'pending';
-        $deposit->provider_status = 'created';
-        $deposit->provider_payload = null;
-
-        if (\Illuminate\Support\Facades\Schema::hasColumn('deposits', 'final_amount')) {
-            $deposit->final_amount = $amount;
-        }
-
-        $deposit->save();
-
-
-        $payload = [
-            'merchant_api_key' => $merchantApiKey,
+        // OxaPay API Request integration
+        $url = 'https://api.oxapay.com/merchants/request';
+        $data = array(
+            'merchant' => env('OXPAY_MERCHANT_KEY', 'OQ5S6Q-JC0LZS-ABZHQM-H0LDW0'),
             'amount' => $amount,
-            'trackId' => $trackId,
-        ];
+            'currency' => 'TRX',
+            'lifeTime' => 30,
+            'feePaidByPayer' => 0,
+            'underPaidCover' => 2.5,
+            'callbackUrl' => route('oxapay.webhook'),
+            'returnUrl' => url('/home'),
+            'description' => 'Order #' . $trackId,
+            'orderId' => $trackId,
+            'email' => auth()->user()->email ?? 'customer@example.com'
+        );
 
-        $ch = curl_init('https://api.oxapay.com/v1/payment/invoice');
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 15,
-            CURLOPT_POST => true,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'merchant_api_key: ' . $merchantApiKey,
-            ],
-            CURLOPT_POSTFIELDS => json_encode($payload),
-        ]);
+        $options = array(
+            'http' => array(
+                'header' => 'Content-Type: application/json',
+                'method'  => 'POST',
+                'content' => json_encode($data),
+            ),
+        );
 
-        $raw = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlErr = curl_error($ch);
-        curl_close($ch);
+        $context  = stream_context_create($options);
+        $response = file_get_contents($url, false, $context);
+        $result = json_decode($response);
 
-        $data = is_string($raw) ? json_decode($raw, true) : null;
+        if ($result && isset($result->result) && $result->result == 100) {
+            $deposit = new Deposit();
+            $deposit->user_id = auth()->id();
+            $deposit->method_name = 'oxapay';
+            $deposit->address = $result->address ?? $oxapay->address;
+            $deposit->order_id = $trackId;
+            $deposit->transaction_id = $result->trackId ?? null;
+            $deposit->amount = $amount;
+            $deposit->final_amount = $amount;
+            $deposit->date = now();
+            $deposit->status = 'pending';
+            $deposit->provider_status = 'created';
+            $deposit->provider_payload = json_encode($result);
 
-        // OxPay response may contain redirect URL under different keys.
-        // Observed format:
-        // {"data":{"payment_url":"https://...","track_id":"..."}, ...}
-        $payLink = null;
-        if (is_array($data)) {
-            $payLink = $data['payLink'] ?? null;
-            $payLink = $payLink ?? ($data['payment_url'] ?? null);
-            $payLink = $payLink ?? ($data['data']['payment_url'] ?? null);
-            $payLink = $payLink ?? ($data['data']['payLink'] ?? null);
-        }
-
-        if ($curlErr || $httpCode < 200 || $httpCode >= 300 || !is_array($data) || empty($payLink)) {
-            // Mark deposit as rejected so it doesn't stay pending forever.
-            $deposit->provider_status = 'invoice_create_failed';
-            $deposit->provider_payload = $data ? json_encode($data) : null;
+            if (\Illuminate\Support\Facades\Schema::hasColumn('deposits', 'method_number')) {
+                $deposit->method_number = '01000000000';
+            }
+            if (\Illuminate\Support\Facades\Schema::hasColumn('deposits', 'number')) {
+                $deposit->number = '01000000000';
+            }
             $deposit->save();
 
-            \Log::error('OxPay invoice creation failed', [
-                'user_id' => user()->id,
+            // Log to oxapay_payments table
+            DB::table('oxapay_payments')->insert([
+                'user_id' => auth()->id(),
+                'order_id' => $trackId,
+                'transaction_id' => $result->trackId ?? null,
+                'status' => 'pending',
                 'amount' => $amount,
-                'channel' => 'oxapay',
-                'trackId' => $trackId,
-                'httpCode' => $httpCode,
-                'curlErr' => $curlErr,
-                'raw_response' => is_string($raw) ? $raw : null,
-                'decoded_response' => $data,
+                'final_amount' => $amount,
+                'raw_payload' => json_encode($result),
+                'created_at' => now(),
+                'updated_at' => now(),
             ]);
 
-            return redirect()->route('user.deposit')->with('error', 'OxPay deposit error: ' . ($curlErr ?: 'Invalid response') . ' (http:' . $httpCode . ')');
+            // Redirect to OxaPay payment link
+            if (isset($result->payLink)) {
+                return redirect()->away($result->payLink);
+            }
+            
+            // Fallback if payLink is missing but request succeeded
+            return view('app.main.deposit.wallet', [
+                'amount' => $amount,
+                'oxapay' => $oxapay,
+                'payLink' => $result->payLink ?? null,
+                'address' => $result->address ?? $oxapay->address
+            ]);
         }
 
-        $deposit->provider_payload = json_encode($data);
-        $deposit->provider_status = 'invoice_created';
-        $deposit->save();
+        \Log::error('OxPay invoice creation failed', [
+            'user_id' => auth()->id(),
+            'amount' => $amount,
+            'response' => $result
+        ]);
 
-        return redirect()->away($payLink);
+        return redirect()->route('user.deposit')->with('error', 'OxPay deposit error: ' . ($result->message ?? 'Failed to initiate payment'));
     }
 
 
